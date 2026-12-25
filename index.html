@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Autumn Water</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#8a5a70}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #clock{position:fixed;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;
+         pointer-events:none;user-select:none;color:#fff8ee;
+         font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+         text-shadow:0 2px 6px rgba(30,10,30,.55),0 0 34px rgba(40,15,40,.45)}
+  #time{font-size:13vmin;font-weight:200;line-height:1;font-variant-numeric:tabular-nums}
+  #time small{font-size:.28em;font-weight:400;margin-left:.5em}
+  #date{font-size:3vmin;font-weight:400;letter-spacing:.08em;margin-top:1vmin}
+  #gear,#panel{font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:#fff;position:fixed;z-index:5;user-select:none}
+  #gear{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.3);cursor:pointer;
+        background:rgba(20,14,28,.75);opacity:var(--idle,.4);display:grid;place-items:center;padding:0}
+  #gear:hover,#gear:focus-visible,#gear[aria-expanded=true]{opacity:1}
+  #panel{width:640px;max-width:calc(100vw - 36px);max-height:calc(100vh - 150px);display:flex;flex-direction:column;
+         background:rgba(22,16,30,.9);border:1px solid rgba(255,255,255,.14);border-radius:14px;
+         box-shadow:0 14px 44px rgba(0,0,0,.5)}
+  #panel[hidden]{display:none}
+  #panel button{font:inherit;color:inherit;background:rgba(255,255,255,.09);border:0;border-radius:7px;cursor:pointer;padding:5px 9px}
+  #panel button:hover{background:rgba(255,255,255,.2)}
+  #panel button.on{background:#ffb25c;color:#2a1608}
+  #panel button:focus-visible,#panel input:focus-visible{outline:2px solid #ffd9a8;outline-offset:2px}
+  .bar{display:flex;justify-content:space-between;align-items:center;padding:12px 14px 6px;font-size:16px;font-weight:600}
+  #tabs{display:flex;gap:4px;padding:4px 14px 10px;border-bottom:1px solid rgba(255,255,255,.12)}
+  #tabs button{flex:1;padding:5px 2px}
+  #body{overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));column-gap:22px;align-content:start;padding:4px 14px;min-height:0;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent}
+  .row{padding:7px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+  .head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  output{color:#ffc98a;font-variant-numeric:tabular-nums}
+  .slide{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .slide input{flex:1;min-width:0;accent-color:#ffb25c}
+  #panel .step{width:28px;height:28px;padding:0}
+  .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  #panel .switch{width:42px;height:23px;padding:0;border-radius:20px;position:relative;flex:none}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .15s}
+  #panel .switch[aria-checked=true]{background:#e8903a}
+  .switch[aria-checked=true]::after{left:22px}
+  .hint{font-size:12px;opacity:.6;margin-top:4px}
+  .foot{display:flex;justify-content:space-between;padding:10px 14px 12px}
+</style>
+</head>
+<body>
+<canvas id="water"></canvas>
+<canvas id="leaves"></canvas>
+<div id="clock"><div id="time"></div><div id="date"></div></div>
+<button id="gear" aria-label="Settings" aria-expanded="false" title="Settings">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <path d="M4 7h16M4 12h16M4 17h16"/><g fill="#14101c"><circle cx="9" cy="7" r="2.4"/><circle cx="16" cy="12" r="2.4"/><circle cx="8" cy="17" r="2.4"/></g>
+  </svg>
+</button>
+<div id="panel" role="dialog" aria-label="Wallpaper settings" hidden>
+  <div class="bar"><span>Settings</span><button id="close" aria-label="Close">✕</button></div>
+  <div id="tabs"></div>
+  <div id="body"></div>
+  <div class="foot"><button id="resetTab">Reset this tab</button><button id="resetAll">Reset everything</button></div>
+</div>
+<script>
+"use strict";
+// Default settings. Everything here can also be changed with the gear button.
+const DEFAULTS = {
+  theme:'sunset', sunX:64, sunY:74, sunSize:1, sunGlow:1, clouds:1, trees:true, foliage:1, treeBlur:1,
+  leafCount:18, leafSize:1, leafColor:'mixed', windSpeed:1, windAngle:30, gusts:1, swing:1,
+  tumble:0.3, fallTime:6, lifetime:75, mirror:true,
+  ripple:1, calm:0.985, hover:true, hoverPower:1, clickPower:1, rainDrops:0.7, breeze:1, glitter:1, vignette:0.45,
+  showClock:true, hour24:false, showSeconds:false, showDate:true, dateStyle:'long', clockSize:1,
+  clockX:50, clockY:22, clockFont:'modern', clockWeight:'200', clockColor:'#fff8ee',
+  fps:60, gearCorner:'br', gearOpacity:0.4
+};
+const CONFIG = {...DEFAULTS};
+
+// sky colours from top to bottom, clouds (high / low), sun glow, sun core, glitter
+const THEMES = {
+  sunset:{ sky:['#3b3d6e','#7a5a86','#c9707a','#f29a5c','#ffc56e','#c77450','#4a2c42'],
+           cloud:[[190,150,190],[255,185,105]], glow:'255,170,85', core:'255,248,220', light:[1,0.78,0.42] },
+  golden:{ sky:['#5b78a8','#8d9cb8','#d9b58c','#f5c46e','#ffdc8c','#d59a50','#5c4434'],
+           cloud:[[235,225,220],[255,215,140]], glow:'255,200,100', core:'255,252,230', light:[1,0.86,0.5] },
+  day:   { sky:['#9fcdee','#76b2e0','#5596cf','#3f7fbd','#3270ac','#1f527f','#10304f'],
+           cloud:[[240,246,252],[225,236,246]], glow:'210,235,255', core:'255,255,250', light:[0.9,0.96,1] },
+  night: { sky:['#04060f','#0a1024','#141d3a','#223056','#2b3b63','#172340','#070b18'],
+           cloud:[[70,85,125],[120,140,185]], glow:'130,165,230', core:'235,242,255', light:[0.62,0.74,1] }
+};
+
+const water = document.getElementById('water');
+const top2d = document.getElementById('leaves');
+const ctx = top2d.getContext('2d');
+const gl = water.getContext('webgl', {antialias:false, powerPreference:'low-power'});
+let W = 0, H = 0, now = 0, leaves = [], scene, tex, waveTex, prog, U = {};
+
+// seeded random so the branches look the same every start
+let seed = 11;
+const srand = () => (seed = (seed*16807) % 2147483647) / 2147483647;
+const rand = (a,b) => a + Math.random()*(b-a);
+
+// ----- background: sky and branch reflections -----
+function buildScene(){
+  seed = 11;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  let g = c.getContext('2d');
+  const theme=THEMES[CONFIG.theme]||THEMES.sunset;
+  const sky = g.createLinearGradient(0,0,W*0.12,H);
+  [0,0.25,0.46,0.63,0.76,0.88,1].forEach((at,i)=>sky.addColorStop(at,theme.sky[i]));
+  g.fillStyle = sky; g.fillRect(0,0,W,H);
+  if(CONFIG.theme==='night'){                               // stars
+    for(let i=0;i<260;i++){ g.fillStyle=`rgba(230,238,255,${0.2+srand()*0.6})`;
+      const r=(0.4+srand()*1.3)*H/1000; g.beginPath(); g.arc(srand()*W,srand()*H*0.9,r,0,6.283); g.fill(); }
+  }
+  // sun or moon and its glow
+  const sx=W*CONFIG.sunX/100, sy=H*CONFIG.sunY/100;
+  const glow=(r,stops)=>{ const q=g.createRadialGradient(sx,sy,0,sx,sy,r);
+    stops.forEach(([a,col,o])=>q.addColorStop(a,`rgba(${col},${Math.min(1,o)})`)); g.fillStyle=q; g.fillRect(0,0,W,H); };
+  const k=CONFIG.sunGlow, night=CONFIG.theme==='night';
+  glow(H*0.6,[[0,theme.glow,0.75*k*(night?0.5:1)],[0.3,theme.glow,0.33*k*(night?0.5:1)],[1,theme.glow,0]]);
+  glow(H*(night?0.055:0.1)*CONFIG.sunSize,[[0,theme.core,0.97],[night?0.7:0.35,theme.core,0.82],[1,theme.glow,0]]);
+  seed=29;
+
+  // clouds: layered noise
+  {
+    const cw=384, ch=216, cc=document.createElement('canvas'); cc.width=cw; cc.height=ch;
+    const cg=cc.getContext('2d'), im=cg.createImageData(cw,ch);
+    const hash=(x,y)=>{const n=Math.sin(x*127.1+y*311.7)*43758.5453; return n-Math.floor(n);};
+    const noise=(x,y)=>{const i=Math.floor(x),j=Math.floor(y); let u=x-i,v=y-j; u*=u*(3-2*u); v*=v*(3-2*v);
+      return (hash(i,j)*(1-u)+hash(i+1,j)*u)*(1-v)+(hash(i,j+1)*(1-u)+hash(i+1,j+1)*u)*v;};
+    for(let y=0;y<ch;y++) for(let x=0;x<cw;x++){
+      let n=0, a=0.5, f=1/60;
+      for(let o=0;o<6;o++){ n+=a*noise(x*f+o*17,y*f*1.6); a*=0.52; f*=2.1; }
+      const c=Math.max(0,Math.min(1,(n-0.42)*2.6)), k=(y*cw+x)*4;
+      const t=y/ch, warm=Math.min(1,t*1.5);           // lilac high up, gold near the sun
+      const [hi,lo]=theme.cloud;
+      for(let q=0;q<3;q++) im.data[k+q]=hi[q]+(lo[q]-hi[q])*warm;
+      im.data[k+3]=Math.min(255,c*c*(3-2*c)*170*CONFIG.clouds);
+    }
+    cg.putImageData(im,0,0); g.drawImage(cc,0,0,W,H);
+  }
+
+  const unit = H/1000;
+  g.lineCap = 'round';
+  const tones=['#07100f','#0c1710','#17180b','#241608','#050b12'];
+  let tinted=true, stroke='#000';
+  function foliage(x,y,n,spread){
+    for(let i=0;i<Math.round(n*CONFIG.foliage);i++){
+      const a=srand()*6.283, d=Math.pow(srand(),0.7)*spread, r=(7+srand()*11)*unit;
+      if(tinted) g.fillStyle = srand()<0.05 ? '#6b3a10' : tones[srand()*tones.length|0];
+      g.save(); g.translate(x+Math.cos(a)*d, y+Math.sin(a)*d*0.75); g.rotate(srand()*6.283);
+      g.scale(r, r*(0.55+srand()*0.45));
+      g.beginPath(); g.moveTo(-1.3,0);                       // pointed leaf with notches
+      g.quadraticCurveTo(-0.6,-0.8,-0.1,-0.45); g.lineTo(0.25,-0.75); g.lineTo(0.45,-0.28); g.lineTo(1.4,0);
+      g.lineTo(0.45,0.28); g.lineTo(0.25,0.75); g.lineTo(-0.1,0.45); g.quadraticCurveTo(-0.6,0.8,-1.3,0);
+      g.fill(); g.restore();
+    }
+    g.fillStyle=stroke;
+  }
+  function branch(x,y,ang,len,wid,depth){
+    const bend=(srand()-0.5)*0.5;
+    const mx=x+Math.cos(ang+bend)*len*0.5, my=y+Math.sin(ang+bend)*len*0.5;
+    const ex=x+Math.cos(ang)*len, ey=y+Math.sin(ang)*len;
+    g.lineWidth=Math.max(1,wid);
+    g.beginPath(); g.moveTo(x,y); g.quadraticCurveTo(mx,my,ex,ey); g.stroke();
+    if(depth<3) foliage(ex,ey,depth===0?12:6,58*unit);
+    if(depth<=0) return;
+    const kids = 2 + (srand()<0.5?1:0);
+    for(let i=0;i<kids;i++){
+      const t = i===0 ? 1 : 0.35+srand()*0.5;
+      branch(x+(ex-x)*t, y+(ey-y)*t, ang+(srand()-0.5)*1.5,
+             len*(0.62+srand()*0.2), wid*0.6, depth-1);
+    }
+  }
+  // each tree is drawn on its own layer, then blurred once (fast)
+  const sky2d=g, layer=document.createElement('canvas'); layer.width=W; layer.height=H;
+  const lg=layer.getContext('2d');
+  function tree(x,y,ang,len,wid,color,blur,mixed){
+    g=lg; g.clearRect(0,0,W,H); g.lineCap='round';
+    g.strokeStyle=g.fillStyle=stroke=color; tinted=mixed;
+    branch(x,y,ang,len*unit,wid*unit,5);
+    g=sky2d; g.filter=`blur(${blur*CONFIG.treeBlur*unit}px)`; g.drawImage(layer,0,0); g.filter='none';
+  }
+  if(!CONFIG.trees) return c;
+  seed=11;
+  // distant, lighter layer
+  tree(W*1.02,H*0.05, 2.9, 230, 14, 'rgba(18,42,66,0.42)', 5);
+  tree(-W*0.02,H*0.55, -0.35, 200, 12, 'rgba(18,42,66,0.42)', 5);
+  // near, dark layer
+  const dark='rgba(6,13,20,0.94)';
+  tree(-W*0.03,H*0.02, 0.35, 270, 26, dark, 1.1, true);
+  tree(W*0.12,-H*0.05, 1.35, 190, 18, dark, 1.1, true);
+  tree(W*1.03,H*0.30, 3.5, 240, 22, dark, 1.1, true);
+  tree(W*0.72,-H*0.06, 1.9, 150, 14, dark, 1.1, true);
+  tree(-W*0.03,H*0.92, -0.6, 160, 16, dark, 1.1, true);
+  return c;
+}
+
+// ----- water surface simulation -----
+const SH = 270;                  // simulation rows
+let SW = 480, cur, prev, edge, pixels;
+function setDamping(){
+  for(let y=0;y<SH;y++) for(let x=0;x<SW;x++){
+    const d=Math.min(x,y,SW-1-x,SH-1-y);
+    edge[y*SW+x]=CONFIG.calm*(d<18 ? 0.9+0.1*d/18 : 1);
+  }
+}
+function initWaves(){
+  SW = Math.min(960, Math.max(32, Math.round(SH*W/H)));
+  cur = new Float32Array(SW*SH); prev = new Float32Array(SW*SH);
+  edge = new Float32Array(SW*SH); pixels = new Uint8ClampedArray(SW*SH*4);
+  for(let y=0;y<SH;y++) for(let x=0;x<SW;x++){
+    const d = Math.min(x, y, SW-1-x, SH-1-y);   // absorb waves at the screen edges
+    edge[y*SW+x] = d<18 ? 0.9+0.1*d/18 : 1;
+  }
+  setDamping();
+}
+// smooth dent in the water along a line (a point if both ends match); grid units
+function press(x0,y0,x1,y1,radius,depth){
+  depth *= CONFIG.ripple;
+  const dx=x1-x0, dy=y1-y0, len2=dx*dx+dy*dy;
+  const left=Math.max(1,Math.floor(Math.min(x0,x1)-radius)), right=Math.min(SW-2,Math.ceil(Math.max(x0,x1)+radius));
+  const up=Math.max(1,Math.floor(Math.min(y0,y1)-radius)), down=Math.min(SH-2,Math.ceil(Math.max(y0,y1)+radius));
+  for(let y=up;y<=down;y++) for(let x=left;x<=right;x++){
+    const t=len2 ? Math.max(0,Math.min(1,((x-x0)*dx+(y-y0)*dy)/len2)) : 0;
+    const d=Math.hypot(x-x0-dx*t, y-y0-dy*t)/radius;
+    if(d<1) cur[y*SW+x] -= depth*(0.5+0.5*Math.cos(d*Math.PI));
+  }
+}
+function addDrop(x,y,radius,depth){          // screen pixels in
+  const gx=x/W*SW, gy=y/H*SH;
+  press(gx,gy,gx,gy,radius,depth);
+}
+function stepWaves(){
+  for(let y=1;y<SH-1;y++){
+    for(let i=y*SW+1, end=i+SW-2; i<end; i++){
+      const h=cur[i];
+      const lap=(cur[i-1]+cur[i+1]+cur[i-SW]+cur[i+SW])*0.2
+               +(cur[i-SW-1]+cur[i-SW+1]+cur[i+SW-1]+cur[i+SW+1])*0.05 - h;
+      prev[i]=(h+(h-prev[i])*0.996+lap*0.42)*edge[i];
+    }
+  }
+  const t=cur; cur=prev; prev=t;
+}
+function packWaves(){                        // surface slope -> texture
+  for(let y=0;y<SH;y++) for(let x=0;x<SW;x++){
+    const i=y*SW+x, o=i*4;
+    const inside = x>0 && y>0 && x<SW-1 && y<SH-1;
+    pixels[o]   = 127.5 + (inside ? (cur[i+1]-cur[i-1])*255 : 0);
+    pixels[o+1] = 127.5 + (inside ? (cur[i+SW]-cur[i-SW])*255 : 0);
+    pixels[o+3] = 255;
+  }
+}
+function slopeAt(x,y){
+  const gx=Math.max(1,Math.min(SW-2,x/W*SW|0)), gy=Math.max(1,Math.min(SH-2,y/H*SH|0)), i=gy*SW+gx;
+  return [cur[i+1]-cur[i-1], cur[i+SW]-cur[i-SW]];
+}
+
+// ----- water shader -----
+const VS = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+uniform sampler2D img; uniform sampler2D wave; uniform vec2 res; uniform float time;
+uniform vec2 sun; uniform vec3 light; uniform float breeze; uniform float glitter; uniform float vig;
+void main(){
+  vec2 uv = vec2(gl_FragCoord.x/res.x, 1.0-gl_FragCoord.y/res.y);
+  vec2 slope = texture2D(wave, uv).rg - 0.5;
+  vec2 off = vec2(0.0);
+  // gentle breeze: several small crossing waves
+  vec2 q = vec2(uv.x*res.x/res.y, uv.y);
+  vec2 wind = vec2(0.0);
+  for(int i=0;i<7;i++){
+    float k = float(i);
+    vec2 dir = vec2(sin(k*2.4+0.7)*0.6, cos(k*1.1));
+    dir = normalize(dir);
+    float f = 17.0*pow(1.37,k);
+    float bend = sin(dot(q, vec2(-dir.y,dir.x))*f*0.31 + k*3.0)*1.7;
+    wind += dir * cos(dot(q,dir)*f - time*sqrt(f)*0.42 + bend + k*1.9) / (1.0+k*0.45);
+  }
+  wind *= breeze;
+  off += slope * vec2(res.y/res.x, 1.0) * 0.16 + wind*0.00125;
+  vec3 col = texture2D(img, clamp(uv+off, 0.001, 0.999)).rgb*0.5
+           + texture2D(img, clamp(uv+off+vec2(0.0,0.0022), 0.001, 0.999)).rgb*0.25
+           + texture2D(img, clamp(uv+off-vec2(0.0,0.0022), 0.001, 0.999)).rgb*0.25;
+  vec3 n = normalize(vec3(-slope*2.6 - wind*0.035, 1.0));
+  float tilt = dot(n.xy, normalize(vec2(-0.6,-0.8)));
+  col *= 1.0 + tilt*0.45;
+  col += vec3(1.0,0.76,0.55)*pow(max(tilt,0.0),2.0)*0.55;
+  vec3 h = normalize(vec3(-0.22,-0.30,1.0));
+  col += vec3(1.0,0.82,0.5)*pow(max(dot(n,h),0.0),90.0)*0.16;
+  // horizontal ripples break the reflection into streaks of light
+  float aspect = res.x/res.y;
+  vec2 m = vec2((uv.x+off.x*3.0)*aspect, uv.y+off.y*3.0);
+  float dx = (uv.x-sun.x)*aspect, dy = uv.y-sun.y;
+  float path = exp(-dx*dx/(0.006+dy*dy*0.22)) * exp(-dy*dy/0.05);
+  float n1 = noise(vec2(m.x*38.0 + time*0.35, m.y*190.0 - time*1.1));
+  float n2 = noise(vec2(m.x*71.0 - time*0.5,  m.y*330.0 + time*1.4));
+  float spark = smoothstep(0.50, 0.86, n1*n2*1.7);
+  col += light*glitter*path*(spark*1.25 + smoothstep(0.45,0.9,n1)*0.16);
+  float band = noise(vec2(m.x*5.0 + time*0.06, m.y*62.0 - time*0.35)) - 0.5;
+  col *= 1.0 + band*0.11*min(breeze,1.5);
+  vec2 c = uv-0.5;
+  col *= 1.0 - dot(c,c)*vig;
+  gl_FragColor = vec4(col,1.0);
+}`;
+
+function makeTexture(unit){
+  const t=gl.createTexture(); gl.activeTexture(gl.TEXTURE0+unit); gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  return t;
+}
+function initGL(){
+  if(!gl) return;
+  const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));return s;};
+  prog=gl.createProgram();
+  gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));
+  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(prog,'p');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  for(const n of ['res','time','img','wave','sun','light','breeze','glitter','vig']) U[n]=gl.getUniformLocation(prog,n);
+  gl.uniform1i(U.img,0); gl.uniform1i(U.wave,1);
+  tex=makeTexture(0); waveTex=makeTexture(1);
+}
+
+// ----- maple leaf sprites: each one is unique -----
+function makeLeaf([mid,edgeCol,blotch]){
+  const S=384, c=document.createElement('canvas'); c.width=c.height=S;
+  const g=c.getContext('2d'); g.translate(S/2,S/2-8); g.scale(S/240,S/240);
+  // irregular outline with fine teeth
+  const half=[[0,-100],[9,-78],[15,-80],[15,-68],[30,-76],[24,-52],[21,-30],[47,-54],[51,-46],[60,-61],
+              [63,-44],[88,-50],[78,-31],[83,-27],[72,-17],[96,-9],[72,2],[52,18],[62,42],[36,35],[13,31],[3,40]];
+  const lop=rand(0.88,1.08), j=()=>rand(-2.5,2.5);
+  const pts=half.map(([x,y])=>[x+j(),y+j()])
+    .concat(half.slice(1).reverse().map(([x,y])=>[-x*lop+j(),y+j()]));
+  const outline=new Path2D();
+  pts.forEach(([x,y],i)=>{
+    if(!i) return outline.moveTo(x,y);
+    const [px,py]=pts[i-1];
+    outline.quadraticCurveTo((px+x)/2+rand(-3,3),(py+y)/2+rand(-3,3),x,y);
+  });
+  outline.closePath();
+
+  g.strokeStyle='#5a2a0c'; g.lineCap='round'; g.lineWidth=4.5;       // stalk
+  g.beginPath(); g.moveTo(0,28); g.bezierCurveTo(4,55,-2,80,rand(6,22),108); g.stroke();
+
+  g.save(); g.clip(outline);
+  const fill=g.createRadialGradient(rand(-20,20),rand(-10,25),4,0,0,108);
+  fill.addColorStop(0,mid); fill.addColorStop(1,edgeCol);
+  g.fillStyle=fill; g.fillRect(-120,-120,240,240);
+  const blot=(x,y,r,col,a)=>{                                        // colour patches
+    const b=g.createRadialGradient(x,y,0,x,y,r);
+    b.addColorStop(0,col); b.addColorStop(1,col+'00');
+    g.globalAlpha=a; g.fillStyle=b; g.fillRect(x-r,y-r,r*2,r*2); g.globalAlpha=1;
+  };
+  for(let i=0;i<22;i++) blot(rand(-85,85),rand(-90,40),rand(8,34),blotch[i%blotch.length],rand(0.2,0.6));
+  for(let i=0;i<16;i++){ const p=pts[Math.random()*pts.length|0]; blot(p[0],p[1],rand(5,18),'#4a1d05',rand(0.25,0.75)); }
+  for(let i=0;i<1800;i++){                                           // grain
+    g.fillStyle = Math.random()<0.55 ? 'rgba(60,20,0,0.22)' : 'rgba(255,230,160,0.18)';
+    g.fillRect(rand(-100,100),rand(-105,50),rand(0.5,1.8),rand(0.5,1.8));
+  }
+  for(let i=0;i<14;i++){ g.fillStyle='rgba(50,18,4,0.55)'; g.beginPath();
+    g.ellipse(rand(-60,60),rand(-70,25),rand(0.6,2.6),rand(0.6,2.2),rand(0,3),0,6.283); g.fill(); }
+  const shade=g.createLinearGradient(-80,-40,80,40);                  // curl: one side lit
+  shade.addColorStop(0,'rgba(255,240,200,0.20)'); shade.addColorStop(0.48,'rgba(255,240,200,0.04)');
+  shade.addColorStop(0.52,'rgba(40,10,0,0.14)'); shade.addColorStop(1,'rgba(40,10,0,0.30)');
+  g.fillStyle=shade; g.fillRect(-120,-120,240,240);
+
+  const vein=(x0,y0,x1,y1,w)=>{                                      // tapering vein + side veins
+    const cx=(x0+x1)/2+rand(-5,5), cy=(y0+y1)/2+rand(-5,5);
+    for(const [off,col] of [[1.1,'rgba(70,25,0,0.4)'],[0,'rgba(255,218,140,0.7)']]){
+      g.strokeStyle=col;
+      let px=x0, py=y0;
+      for(let i=1;i<=10;i++){
+        const t=i/10, u=1-t;
+        const x=u*u*x0+2*u*t*cx+t*t*x1, y=u*u*y0+2*u*t*cy+t*t*y1;
+        g.lineWidth=w*(1-t*0.85); g.beginPath(); g.moveTo(px+off,py+off); g.lineTo(x+off,y+off); g.stroke();
+        px=x; py=y;
+      }
+    }
+  };
+  for(const [x,y] of [[0,-92],[80,-44],[-80*lop,-44],[50,34],[-50*lop,34]]){
+    vein(0,28,x,y,3);
+    const ang=Math.atan2(y-28,x), len=Math.hypot(x,y-28);
+    for(let t=0.25;t<0.85;t+=0.17) for(const side of [-1,1]){
+      const bx=x*t, by=28+(y-28)*t, l=len*0.28*(1-t*0.6);
+      vein(bx,by,bx+Math.cos(ang+side*0.75)*l, by+Math.sin(ang+side*0.75)*l, 1.1);
+    }
+  }
+  g.restore();
+  g.strokeStyle='rgba(70,28,4,0.55)'; g.lineWidth=1.2; g.stroke(outline);
+  g.setTransform(1,0,0,1,0,0);
+  g.globalCompositeOperation='source-atop';             // sunset light and wet sheen
+  const eve=g.createLinearGradient(0,0,S,S);
+  eve.addColorStop(0,'rgba(60,20,70,0.30)'); eve.addColorStop(0.55,'rgba(90,35,40,0.12)');
+  eve.addColorStop(1,'rgba(255,170,70,0.28)');
+  g.fillStyle=eve; g.fillRect(0,0,S,S);
+  for(let i=0;i<5;i++){
+    const x=S*rand(0.3,0.7), y=S*rand(0.25,0.6), r=S*rand(0.03,0.11);
+    const w=g.createRadialGradient(x,y,0,x,y,r);
+    w.addColorStop(0,'rgba(255,238,205,0.34)'); w.addColorStop(1,'rgba(255,238,205,0)');
+    g.fillStyle=w; g.fillRect(x-r,y-r,r*2,r*2);
+  }
+  return c;
+}
+const palettes = [
+  ['#f7a823','#c2410c',['#ffd23f','#d9480f','#b83209']],
+  ['#e85d1c','#96180c',['#ff9a2e','#a5140c','#7c0d08']],
+  ['#f6cf3c','#c77d0a',['#ffe879','#e08a12','#9c9a1c']],
+  ['#c4301c','#6f0d10',['#e8581f','#7d0a12','#4f0a0c']],
+  ['#b9b032','#a4560e',['#e8c534','#6f7f1c','#c2551a']],
+  ['#b06a22','#66300c',['#d8952f','#7a3b0e','#8f2a10']]
+];
+const sprites = Array.from({length:14},(_,i)=>makeLeaf(palettes[i%palettes.length]));
+// meniscus: the bright lip of water around a floating leaf
+const rims = sprites.map(img=>{
+  const c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
+  const g=c.getContext('2d'); g.drawImage(img,0,0);
+  g.globalCompositeOperation='source-in'; g.fillStyle='#ffd2a0'; g.fillRect(0,0,c.width,c.height);
+  return c;
+});
+// pre-blurred soft shadows
+const shadows = sprites.map(img=>{
+  const c=document.createElement('canvas'); c.width=c.height=128;
+  const g=c.getContext('2d'); g.filter='blur(3px)'; g.drawImage(img,8,8,112,112);
+  g.filter='none'; g.globalCompositeOperation='source-in'; g.fillStyle='#000814'; g.fillRect(0,0,128,128);
+  return c;
+});
+
+// ----- leaves -----
+// paler underside, seen when a leaf flips over in the air
+const backs = sprites.map(img=>{
+  const c=document.createElement('canvas'); c.width=img.width; c.height=img.height;
+  const g=c.getContext('2d'); g.drawImage(img,0,0);
+  g.globalCompositeOperation='source-atop';
+  g.fillStyle='rgba(205,170,125,0.48)'; g.fillRect(0,0,c.width,c.height);
+  return c;
+});
+const smooth = t => t*t*(3-2*t);
+const COLOR_SETS = { mixed:[0,1,2,3,4,5], red:[1,3], gold:[0,2], green:[4], brown:[5] };
+function pickKind(){
+  const set=COLOR_SETS[CONFIG.leafColor]||COLOR_SETS.mixed;
+  const list=sprites.map((_,i)=>i).filter(i=>set.includes(i%palettes.length));
+  return list[Math.random()*list.length|0];
+}
+
+function newLeaf(initial){
+  const depth=rand(0.65,1.25);
+  const falling = !initial || Math.random()<0.15;
+  return {
+    kind: pickKind(),
+    x: rand(0.02,0.96)*W, y: rand(0.08,0.97)*H,     // where it is (or will land)
+    size: H*0.125*depth*CONFIG.leafSize,
+    a: rand(0,6.283), spin: rand(-0.12,0.12), vx: 0, vy: 0, wx: 0, wy: 0,
+    fall: falling ? 1 : 0,                          // height: 1 = high, 0 = on the water
+    time: CONFIG.fallTime*rand(0.75,1.25),                            // seconds to fall
+    wait: falling && !initial ? rand(0,4) : 0,
+    swing: rand(0,6.283), rate: rand(2.1,3.4), amp: rand(0.035,0.085),
+    dir: rand(-0.9,0.9),                            // direction of the side-to-side glide
+    tumble: Math.random()<CONFIG.tumble ? rand(3,6)*(Math.random()<0.5?-1:1) : 0,
+    axis: rand(0,3.14), fold: rand(0.05,0.3),       // how cupped the leaf is
+    bob: 0, age: initial ? rand(0,CONFIG.lifetime*0.6) : 0, life: CONFIG.lifetime*rand(0.7,1.3), sink: 0,
+    phase: rand(0,6.283)
+  };
+}
+
+// gentle current and passing gusts shared by all leaves
+function current(x,y){
+  const u=x/H, v=y/H, a=CONFIG.windAngle*Math.PI/180;
+  const gust=Math.pow(Math.max(0,Math.sin(now*0.21-u*1.7)*Math.sin(now*0.077+1.3)),2)*CONFIG.gusts;
+  const push=10+gust*38;
+  return [ Math.cos(a)*push + 7*Math.sin(v*3.1+now*0.11),
+           Math.sin(a)*push + 7*Math.sin(u*2.3-now*0.09) + gust*9*Math.sin(u*4) ];
+}
+
+// draw a leaf tilted in 3D, with its two halves cupped along the midrib
+function drawLeaf(img,size,yaw,axis,tilt,fold){
+  const c=Math.cos(tilt), S=img.width, mid=S/2;
+  ctx.rotate(axis);
+  ctx.scale(1, (c<0?-1:1)*Math.max(0.12,Math.abs(c)));
+  ctx.rotate(yaw-axis);
+  const lean=Math.sin(tilt)*0.35;
+  for(const side of [-1,1]){
+    ctx.save();
+    ctx.transform(Math.cos(fold+side*lean*0.6), side*Math.sin(fold)*0.22, 0, 1, 0, 0);
+    const sx = side<0 ? 0 : mid-1;
+    ctx.drawImage(img, sx,0,mid+1,S, side<0 ? -size/2 : -size/S, -size/2, size*(mid+1)/S, size);
+    ctx.restore();
+  }
+}
+
+function moveLeaf(l,dt,u){
+  if(l.fall>0){
+    if(l.wait>0){ l.wait-=dt; return; }
+    l.swing+=dt*l.rate;
+    // drops quickly through the middle of each swing, hangs at the ends
+    l.fall-=dt/l.time*(0.45+1.1*Math.abs(Math.cos(l.swing)));
+    l.a+=dt*(l.spin*3+Math.cos(l.swing)*0.55);
+    if(l.fall<=0){
+      l.fall=0; l.bob=1;
+      l.vx=Math.cos(l.swing)*Math.cos(l.dir)*26*u; l.vy=Math.cos(l.swing)*Math.sin(l.dir)*26*u;
+      l.spin=Math.cos(l.swing)*0.4;
+      addDrop(l.x,l.y,5.5,0.85);
+    }
+    return;
+  }
+  l.age+=dt;
+  if(l.age>l.life) l.sink+=dt/7;
+  const before=l.bob;
+  l.bob=Math.max(0,l.bob-dt/2.6);
+  if(before>0.72 && l.bob<=0.72) addDrop(l.x,l.y,4,0.22);      // second little ripple
+
+  const [cx,cy]=current(l.x,l.y), w=CONFIG.windSpeed;
+  const [sx,sy]=slopeAt(l.x,l.y);
+  l.vx+=(cx*u*w-l.vx)*dt*0.7; l.vy+=(cy*u*w-l.vy)*dt*0.7;    // water drags it along
+  l.wx=(l.wx-sx*900*u*dt)*(1-dt*1.6);
+  l.wy=(l.wy-sy*900*u*dt)*(1-dt*1.6);
+  l.x+=(l.vx+l.wx)*dt; l.y+=(l.vy+l.wy)*dt;
+
+  const eddy=(current(l.x,l.y+40)[0]-current(l.x,l.y-40)[0])*0.012;
+  l.spin+=((eddy+0.05*Math.sin(now*0.23+l.phase))-l.spin)*dt*0.6;
+  l.spin+=(sx*Math.cos(l.phase)+sy*Math.sin(l.phase))*dt*1.5;
+  l.a+=l.spin*dt;
+}
+
+function separate(){                     // floating leaves nudge each other
+  for(let i=0;i<leaves.length;i++) for(let j=i+1;j<leaves.length;j++){
+    const a=leaves[i], b=leaves[j];
+    if(a.fall>0 || b.fall>0 || a.sink>0 || b.sink>0) continue;
+    const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy)||1, min=(a.size+b.size)*0.34;
+    if(d>=min) continue;
+    const push=(min-d)*0.04, nx=dx/d, ny=dy/d;
+    a.x-=nx*push; a.y-=ny*push; b.x+=nx*push; b.y+=ny*push;
+    a.vx-=nx*push*2; a.vy-=ny*push*2; b.vx+=nx*push*2; b.vy+=ny*push*2;
+    a.spin-=push*0.004; b.spin-=push*0.004;
+  }
+}
+
+function stamp(img,x,y,size,l,alpha){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x,y); ctx.rotate(l.a);
+  ctx.drawImage(img,-size/2,-size/2,size,size); ctx.restore();
+}
+
+function drawFloating(l){
+  const u=H/1080, sink=smooth(Math.min(1,l.sink)), alpha=1-sink;
+  // damped bobbing just after landing
+  const wobble=Math.sin((1-l.bob)*22)*l.bob*l.bob;
+  const size=l.size*(1+wobble*0.07)*(1-sink*0.18);
+  const [sx,sy]=slopeAt(l.x,l.y);
+  const clamp=v=>Math.max(-0.22,Math.min(0.22,v*1.4));
+
+  stamp(shadows[l.kind], l.x+(3+sink*14)*u, l.y+(4+sink*20)*u, size*1.1, l, 0.5*alpha);
+  if(sink<0.15) stamp(rims[l.kind], l.x-1.6*u, l.y-1.8*u, size*1.025, l, 0.3+0.08*Math.sin(now*1.3+l.phase));
+
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(l.x,l.y);
+  ctx.transform(1-Math.abs(clamp(sx)),clamp(sy)*0.5,clamp(sx)*0.5,1-Math.abs(clamp(sy)),0,0);
+  drawLeaf(sprites[l.kind], size, l.a, l.axis, wobble*0.6, l.fold*(0.7+0.3*l.bob));
+  ctx.restore();
+}
+
+function drawFalling(l){
+  if(l.wait>0) return;
+  const u=H/1080, f=l.fall, settle=Math.min(1,f*3);
+  const glide=Math.sin(l.swing)*l.amp*CONFIG.swing*H*settle;
+  const x=l.x+Math.cos(l.dir)*glide, ground=l.y+Math.sin(l.dir)*glide*0.6;
+  const lift=f*H*0.16 + Math.abs(Math.sin(l.swing))*14*u*settle;
+  const size=l.size*(1+f*0.75);
+  const tilt=(l.tumble ? l.tumble*(1-f)*l.time*0.55 + f : Math.sin(l.swing+0.9)*1.15)*settle;
+  const alpha=Math.min(1,(1-f)*6);
+
+  // reflection rises to meet the leaf as it nears the water
+  if(CONFIG.mirror){
+  ctx.save(); ctx.globalAlpha=alpha*(0.12+0.3*(1-f));
+  ctx.translate(x, ground+lift); ctx.scale(1,-1);
+  drawLeaf(shadows[l.kind], size, -l.a, l.axis, tilt, l.fold);
+  ctx.restore();
+  }
+
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x, ground-lift);
+  const img = Math.cos(tilt)<0 ? backs[l.kind] : sprites[l.kind];
+  drawLeaf(img, size, l.a, l.axis, tilt, l.fold);
+  ctx.restore();
+}
+
+function updateLeaves(dt){
+  const u=H/1080;
+  ctx.clearRect(0,0,W,H);
+  for(let i=0;i<leaves.length;i++){
+    const l=leaves[i];
+    moveLeaf(l,dt,u);
+    if(l.sink>=1 || l.x>W+l.size || l.x<-l.size || l.y>H+l.size || l.y<-l.size) leaves[i]=newLeaf(false);
+  }
+  separate();
+  for(const l of leaves) if(l.fall===0) drawFloating(l);     // water first,
+  for(const l of leaves) if(l.fall>0) drawFalling(l);        // airborne on top
+}
+
+// ----- mouse: move to drag a wake, click for a splash -----
+let mouse=null, from=null;
+const toGrid = e => ({x:e.clientX/innerWidth*SW, y:e.clientY/innerHeight*SH});
+const onUI = e => e.target instanceof Element && e.target.closest('#gear,#panel');
+addEventListener('mousemove',e=>{
+  if(onUI(e) || !CONFIG.hover){ mouse=from=null; return; }
+  mouse=toGrid(e); if(!from) from=mouse;
+});
+addEventListener('mousedown',e=>{
+  if(onUI(e) || !CONFIG.clickPower) return;
+  const p=toGrid(e), k=CONFIG.clickPower; press(p.x,p.y,p.x,p.y,5+4*k,2.2*k);
+});
+document.addEventListener('mouseleave',()=>{ mouse=from=null; });
+function stir(steps){                       // once per wave step = no stripes
+  if(!mouse) return;
+  const x=from.x+(mouse.x-from.x)/steps, y=from.y+(mouse.y-from.y)/steps;
+  const len=Math.hypot(x-from.x, y-from.y);
+  if(len>0.03) press(from.x,from.y,x,y, 6, Math.min(0.2, 0.015+len*0.04)*CONFIG.hoverPower);
+  from={x,y};
+}
+
+function updateScene(){
+  scene=buildScene();
+  if(gl){
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,scene);
+  } else {
+    water.style.background=`url(${scene.toDataURL()}) center/cover`;
+  }
+}
+function makeLeaves(){
+  const n=Math.round(CONFIG.leafCount*Math.min(2,Math.max(0.5,(W/H)/(16/9))));
+  leaves=Array.from({length:n},()=>newLeaf(true));
+}
+function resize(){
+  const k=Math.min(devicePixelRatio||1, 2560/Math.max(1,innerWidth));
+  W=Math.max(1,Math.round(innerWidth*k)); H=Math.max(1,Math.round(innerHeight*k));
+  water.width=top2d.width=W; water.height=top2d.height=H;
+  if(gl) gl.viewport(0,0,W,H);
+  initWaves(); mouse=from=null;
+  updateScene(); makeLeaves();
+}
+
+let last=0, pending=0;
+function frame(t){
+  requestAnimationFrame(frame);
+  const elapsed=(t-last)/1000;
+  if(elapsed < 1/CONFIG.fps - 0.004) return;
+  last=t;
+  const dt=Math.min(elapsed,0.05);
+  now+=dt;
+  if(Math.random()<CONFIG.rainDrops*dt) addDrop(rand(0,W),rand(0,H),rand(2.5,4),rand(0.35,0.7));
+  pending+=dt*90;                    // wave steps per second, same speed at any FPS
+  for(let n=Math.floor(pending); n>0; n--){ stir(n); stepWaves(); pending--; }
+  updateLeaves(dt);
+  if(gl){
+    packWaves();
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,waveTex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SW,SH,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(pixels.buffer));
+    gl.uniform2f(U.res,W,H); gl.uniform1f(U.time,now);
+    gl.uniform2f(U.sun,CONFIG.sunX/100,CONFIG.sunY/100);
+    gl.uniform3fv(U.light,(THEMES[CONFIG.theme]||THEMES.sunset).light);
+    gl.uniform1f(U.breeze,CONFIG.breeze); gl.uniform1f(U.glitter,CONFIG.glitter); gl.uniform1f(U.vig,CONFIG.vignette);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+}
+
+const FONTS={
+  modern:'"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif',
+  serif:'Georgia,"Times New Roman",serif',
+  mono:'Consolas,"Cascadia Mono",monospace',
+  round:'"Comic Sans MS","Arial Rounded MT Bold",cursive'
+};
+const DATES={
+  long:{weekday:'long',day:'numeric',month:'long',year:'numeric'},
+  medium:{weekday:'short',day:'numeric',month:'short'},
+  numeric:{day:'2-digit',month:'2-digit',year:'numeric'}
+};
+function tickClock(){
+  const d=new Date(), h=d.getHours(), two=n=>String(n).padStart(2,'0');
+  let text=(CONFIG.hour24 ? two(h) : h%12||12)+':'+two(d.getMinutes());
+  if(CONFIG.showSeconds) text+=':'+two(d.getSeconds());
+  document.getElementById('time').innerHTML=text+(CONFIG.hour24 ? '' : `<small>${h<12?'AM':'PM'}</small>`);
+  document.getElementById('date').textContent=d.toLocaleDateString('en-GB',DATES[CONFIG.dateStyle]||DATES.long);
+}
+function applyClock(){
+  const box=document.getElementById('clock');
+  box.style.display=CONFIG.showClock?'':'none';
+  box.style.left=CONFIG.clockX+'%'; box.style.top=CONFIG.clockY+'%';
+  box.style.transform=`translate(-50%,-50%) scale(${CONFIG.clockSize})`;
+  box.style.fontFamily=FONTS[CONFIG.clockFont]||FONTS.modern;
+  box.style.color=CONFIG.clockColor;
+  document.getElementById('time').style.fontWeight=CONFIG.clockWeight;
+  document.getElementById('date').style.display=CONFIG.showDate?'':'none';
+  tickClock();
+}
+
+// ===================== SETTINGS PANEL =====================
+const STORE='autumn-water-settings';
+// [key, label, min, max, step, what needs refreshing, hint]
+const R=(key,label,min,max,step,act,hint)=>({type:'range',key,label,min,max,step,act,hint});
+const T=(key,label,act,hint)=>({type:'toggle',key,label,act,hint});
+const C=(key,label,options,act,hint)=>({type:'choice',key,label,options,act,hint});
+const TABS={
+  Scene:[
+    C('theme','Time of day',[['sunset','Sunset'],['golden','Golden hour'],['day','Blue day'],['night','Moonlit']],'scene'),
+    R('sunX','Sun / moon left–right',5,95,1,'scene'),
+    R('sunY','Sun / moon up–down',10,92,1,'scene'),
+    R('sunSize','Sun / moon size',0.3,3,0.1,'scene'),
+    R('sunGlow','Glow',0,1.5,0.05,'scene'),
+    R('clouds','Clouds',0,2,0.1,'scene'),
+    T('trees','Tree reflections','scene'),
+    R('foliage','Tree fullness',0,2,0.1,'scene'),
+    R('treeBlur','Tree softness',0,8,0.5,'scene')
+  ],
+  Leaves:[
+    R('leafCount','Number of leaves',0,60,1,'leaves'),
+    R('leafSize','Leaf size',0.4,2,0.05,'leaves'),
+    C('leafColor','Leaf colours',[['mixed','Mixed'],['red','Red'],['gold','Gold'],['green','Green'],['brown','Brown']],'leaves'),
+    R('windSpeed','Drift speed',0,4,0.1),
+    R('windAngle','Wind direction',0,360,15,null,'0 = right, 90 = down, 180 = left'),
+    R('gusts','Gusts',0,3,0.1),
+    R('swing','Side-to-side flutter',0,2.5,0.1),
+    R('tumble','Tumbling leaves',0,1,0.05,null,'Affects newly falling leaves'),
+    R('fallTime','Fall duration (seconds)',2,14,0.5,null,'Affects newly falling leaves'),
+    R('lifetime','Float time before sinking (s)',15,240,5,'life'),
+    T('mirror','Reflection under falling leaves')
+  ],
+  Water:[
+    R('ripple','Ripple strength',0,2.5,0.1),
+    R('calm','How long waves last',0.95,0.995,0.001,'waves'),
+    T('hover','Wake when the mouse moves'),
+    R('hoverPower','Wake strength',0.2,2.5,0.1),
+    R('clickPower','Click splash size',0,2.5,0.1),
+    R('rainDrops','Random drops per second',0,8,0.1),
+    R('breeze','Surface breeze',0,3,0.1),
+    R('glitter','Sun glitter',0,2.5,0.1),
+    R('vignette','Dark edges',0,1.2,0.05)
+  ],
+  Clock:[
+    T('showClock','Show clock','clock'),
+    T('hour24','24-hour time','clock'),
+    T('showSeconds','Show seconds','clock'),
+    T('showDate','Show date','clock'),
+    C('dateStyle','Date style',[['long','Long'],['medium','Short'],['numeric','Numbers']],'clock'),
+    R('clockSize','Size',0.4,2.5,0.05,'clock'),
+    R('clockX','Left–right position',5,95,1,'clock'),
+    R('clockY','Up–down position',5,95,1,'clock'),
+    C('clockFont','Font',[['modern','Modern'],['serif','Classic'],['mono','Digital'],['round','Rounded']],'clock'),
+    C('clockWeight','Thickness',[['200','Thin'],['400','Regular'],['700','Bold']],'clock'),
+    C('clockColor','Colour',[['#fff8ee','Cream'],['#ffffff','White'],['#ffd27a','Gold'],['#ffb3a0','Rose'],['#bfe3ff','Ice']],'clock')
+  ],
+  General:[
+    C('fps','Smoothness',[[24,'Power saver'],[30,'30 FPS'],[60,'60 FPS']]),
+    C('gearCorner','Settings button corner',[['br','Bottom right'],['bl','Bottom left'],['tr','Top right'],['tl','Top left']],'gear'),
+    R('gearOpacity','Button visibility',0.08,1,0.02,'gear')
+  ]
+};
+
+function save(){ try{ localStorage.setItem(STORE,JSON.stringify(CONFIG)); }catch(e){} }
+function load(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(STORE)||'{}');
+    for(const k in DEFAULTS) if(typeof saved[k]===typeof DEFAULTS[k]) CONFIG[k]=saved[k];
+  }catch(e){}
+}
+let sceneTimer=0, leafTimer=0;
+const actions={
+  scene(){ clearTimeout(sceneTimer); sceneTimer=setTimeout(updateScene,180); },
+  leaves(){ clearTimeout(leafTimer); leafTimer=setTimeout(makeLeaves,120); },
+  life(){ for(const l of leaves){ l.life=CONFIG.lifetime*rand(0.7,1.3); l.age=Math.min(l.age,l.life*0.9); } },
+  waves(){ setDamping(); },
+  clock(){ applyClock(); },
+  gear(){ applyGear(); }
+};
+function applyGear(){
+  const b=document.getElementById('gear'), p=document.getElementById('panel'), c=CONFIG.gearCorner;
+  const v=c[0]==='t'?'top':'bottom', h=c[1]==='l'?'left':'right';
+  for(const el of [b,p]) el.style.top=el.style.bottom=el.style.left=el.style.right='';
+  b.style[v]=v==='bottom'?'64px':'18px'; b.style[h]='18px';
+  p.style[v]=v==='bottom'?'118px':'72px'; p.style[h]='18px';
+  b.style.setProperty('--idle',CONFIG.gearOpacity);
+}
+
+function el(tag,cls,text){ const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
+let openTab='Scene';
+function change(item,value){
+  CONFIG[item.key]=value; save();
+  if(item.act) actions[item.act]();
+}
+function control(item){
+  const row=el('div','row'), head=el('div','head');
+  head.append(el('span','',item.label)); row.append(head);
+  if(item.type==='toggle'){
+    row.classList.add('inline');
+    const b=el('button','switch'); b.setAttribute('role','switch'); b.setAttribute('aria-label',item.label);
+    const show=()=>b.setAttribute('aria-checked',CONFIG[item.key]);
+    b.onclick=()=>{ change(item,!CONFIG[item.key]); show(); }; show(); head.append(b);
+  } else if(item.type==='choice'){
+    const group=el('div','chips');
+    const show=()=>[...group.children].forEach((b,i)=>b.classList.toggle('on',item.options[i][0]===CONFIG[item.key]));
+    for(const [value,name] of item.options){
+      const b=el('button','',name); b.onclick=()=>{ change(item,value); show(); }; group.append(b);
+    }
+    show(); row.append(group);
+  } else {
+    const out=el('output'), line=el('div','slide'), input=el('input');
+    const digits=(String(item.step).split('.')[1]||'').length;
+    input.type='range'; input.min=item.min; input.max=item.max; input.step=item.step;
+    input.setAttribute('aria-label',item.label);
+    const show=()=>{ input.value=CONFIG[item.key]; out.textContent=Number(CONFIG[item.key]).toFixed(digits); };
+    const set=v=>{ change(item, Number(Math.max(item.min,Math.min(item.max,v)).toFixed(digits))); show(); };
+    input.oninput=()=>set(+input.value);
+    // − and + work with single clicks, handy when dragging is awkward on a wallpaper
+    const count=(item.max-item.min)/item.step, jump=item.step*Math.max(1,Math.round(count/40));
+    const minus=el('button','step','−'), plus=el('button','step','+');
+    minus.onclick=()=>set(CONFIG[item.key]-jump); plus.onclick=()=>set(CONFIG[item.key]+jump);
+    line.append(minus,input,plus); head.append(out); row.append(line); show();
+  }
+  if(item.hint) row.append(el('div','hint',item.hint));
+  return row;
+}
+function renderPanel(){
+  const tabs=document.getElementById('tabs'), body=document.getElementById('body');
+  tabs.replaceChildren(); body.replaceChildren();
+  for(const name in TABS){
+    const b=el('button',name===openTab?'on':'',name);
+    b.onclick=()=>{ openTab=name; renderPanel(); body.scrollTop=0; };
+    tabs.append(b);
+  }
+  TABS[openTab].forEach(item=>body.append(control(item)));
+}
+function resetKeys(keys){
+  keys.forEach(k=>CONFIG[k]=DEFAULTS[k]); save();
+  setDamping(); applyClock(); applyGear(); makeLeaves(); updateScene(); renderPanel();
+}
+function startPanel(){
+  const panel=document.getElementById('panel'), gear=document.getElementById('gear');
+  const toggle=()=>{ panel.hidden=!panel.hidden; gear.setAttribute('aria-expanded',!panel.hidden); };
+  gear.onclick=toggle;
+  document.getElementById('close').onclick=toggle;
+  document.getElementById('resetTab').onclick=()=>resetKeys(TABS[openTab].map(i=>i.key));
+  document.getElementById('resetAll').onclick=()=>resetKeys(Object.keys(DEFAULTS));
+  addEventListener('keydown',e=>{ if(e.key==='Escape' && !panel.hidden) toggle(); });
+  applyGear(); renderPanel();
+}
+
+load();
+applyClock(); setInterval(tickClock,500);
+startPanel();
+initGL();
+addEventListener('resize',resize);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
